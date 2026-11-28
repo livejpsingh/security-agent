@@ -1,0 +1,32 @@
+# .sentinel-trace.json — Workspace Policy (optional)
+#
+# Copy this file to your project root as `.sentinel-trace.json` and
+# customise values. All fields are optional; unset keys fall back to defaults.
+
+{
+  "_comment": "SentinelTrace workspace policy. See CONTRIBUTING.md for field docs.",
+
+  # Max size (bytes) of a single file SentinelTrace will read. Default: 52428800 (50 MB).
+  "maxFileSizeBytes": 52428800,
+
+  # Max number of files a directory scan will process. Default: 500.
+  "maxDirectoryFiles": 500,
+
+  # Directories to skip during recursive scans.
+  "ignoreDirs": [
+    ".git",
+    "node_modules",
+    ".sentinel-trace",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv"
+  ],
+
+  # Exit the CLI with code 2 when any finding meets or exceeds this severity.
+  # Supported: "low" | "medium" | "high" | "critical". Omit to disable.
+  "failOnSeverity": "high",
+
+  # URLs to exclude from string indicator extraction (e.g. known-good CDNs).
+  "allowlistedUrls": []
+}
