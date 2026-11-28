@@ -1,0 +1,25 @@
+services:
+  sentinel-trace:
+    build: .
+    container_name: sentinel-trace-coworker
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - sentinel_data:/workspace/.sentinel-trace
+      - ./:/workspace/targets:ro
+    environment:
+      - PORT=8787
+      - HOST=0.0.0.0
+      # Optional external integrations:
+      # - SENTINEL_SLACK_WEBHOOK_URL=
+      # - SENTINEL_SLACK_SIGNING_SECRET=
+      # - SENTINEL_WEBHOOK_URL=
+      # - SENTINEL_SMTP_HOST=
+      # - SENTINEL_SMTP_PORT=25
+      # - SENTINEL_EMAIL_FROM=
+      # - SENTINEL_EMAIL_TO=
+      # - SENTINEL_LLM_API_KEY=
+
+volumes:
+  sentinel_data:

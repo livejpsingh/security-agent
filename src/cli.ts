@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { statSync } from "node:fs";
+import { CoworkerAgent } from "./agent/coworker.ts";
 import { computeBaselineDiff, formatReportMarkdown, runArtifactTriage } from "./agent/triageRunner.ts";
 import { formatWorkspaceMarkdown, scanDirectory } from "./analyzers/directoryScanner.ts";
 import { loadPolicy } from "./config/policy.ts";
@@ -7,21 +8,22 @@ import { startMcpServer } from "./mcp/server.ts";
 import { CaseStore } from "./memory/caseStore.ts";
 import { toSarifReport } from "./reporting/sarif.ts";
 import { meetsSeverityThreshold } from "./security/guardrails.ts";
+import { createCoworkerHttpServer } from "./server/webServer.ts";
 import type { OutputFormat, Severity } from "./types.ts";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 function printHelp(): void {
   console.log(`SentinelTrace v${VERSION} - Autonomous Defensive Artifact & Binary Triage Co-Worker
 
 Usage:
-  sentinel-trace scan <file|dir> [options]            Run static triage on a file or directory
-  sentinel-trace diff <oldFile> <newFile>             Compare two artifacts for capability/IOC drift
-  sentinel-trace cases list                           List persisted investigation cases
-  sentinel-trace cases show <id>                      Show a persisted case summary
-  sentinel-trace cases note <id> <text>               Append an analyst note to a case
-  sentinel-trace mcp                                  Start JSON-RPC 2.0 MCP server on stdio
-  sentinel-trace --version | --help                   Show version or help
+  sentinel-trace serve [--port 8787] [--host 127.0.0.1] Start daemon, /chat UI, Slack webhook & watch loop
+  sentinel-trace watch <file|dir> [--interval 300]      Register a background watch target
+  sentinel-trace scan <file|dir> [options]              Run static triage on a file or directory
+  sentinel-trace diff <oldFile> <newFile>               Compare two artifacts for capability/IOC drift
+  sentinel-trace cases list|show|note                   Manage persisted investigation cases
+  sentinel-trace mcp                                    Start JSON-RPC 2.0 MCP server on stdio
+  sentinel-trace --version | --help                     Show version or help
 
 Scan Options:
   --case <id>                  Persist report(s) into a case and compute baseline diff
@@ -52,6 +54,30 @@ function main(): void {
 
   if (command === "mcp") {
     startMcpServer(process.cwd());
+    return;
+  }
+
+  if (command === "serve") {
+    const port = Number(getFlagValue(args, "--port") ?? process.env.PORT ?? "8787");
+    const host = getFlagValue(args, "--host") ?? process.env.HOST ?? "127.0.0.1";
+    const { server } = createCoworkerHttpServer(process.cwd());
+    server.listen(port, host, () => {
+      console.log(`SentinelTrace Co-Worker daemon listening on http://${host}:${port}/chat`);
+    });
+    return;
+  }
+
+  if (command === "watch") {
+    const target = args[1];
+    if (!target) {
+      console.error("Error: missing <file|dir> argument.");
+      process.exit(1);
+    }
+    const interval = Number(getFlagValue(args, "--interval") ?? "300");
+    const caseId = getFlagValue(args, "--case") ?? "autonomous-watch";
+    const agent = new CoworkerAgent(process.cwd());
+    const watch = agent.addWatch(target, { intervalSeconds: interval, caseId });
+    console.log(JSON.stringify(watch, null, 2));
     return;
   }
 
