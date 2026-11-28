@@ -5,6 +5,7 @@ import { inspectManifest } from "../analyzers/manifest.ts";
 import { analyzeStrings } from "../analyzers/strings.ts";
 import { loadPolicy } from "../config/policy.ts";
 import type { CaseStore } from "../memory/caseStore.ts";
+import { LearningMemory } from "../memory/learningMemory.ts";
 import { assertSafeReadableFile } from "../security/guardrails.ts";
 import type { BaselineDiff, CapabilityFinding, SentinelPolicy, Severity, TriageReport } from "../types.ts";
 
@@ -50,7 +51,7 @@ export function computeBaselineDiff(previous: TriageReport, current: TriageRepor
 
 export function runArtifactTriage(
   targetPath: string,
-  options?: { caseId?: string; store?: CaseStore; policy?: SentinelPolicy; allowedRoot?: string },
+  options?: { caseId?: string; store?: CaseStore; policy?: SentinelPolicy; allowedRoot?: string; memory?: LearningMemory },
 ): TriageReport {
   const policy = options?.policy ?? loadPolicy();
   const absPath = assertSafeReadableFile(targetPath, policy.maxFileSizeBytes, options?.allowedRoot);
@@ -65,12 +66,25 @@ export function runArtifactTriage(
   const isText = fingerprint.header.format === "TextOrScript";
   const rawTextSample = isText ? buf.toString("utf8", 0, Math.min(buf.length, 256 * 1024)) : "";
   const manifest = inspectManifest(absPath, rawTextSample);
-  const capabilities = evaluateCapabilities(fingerprint, strings, rawTextSample, manifest);
+  let capabilities = evaluateCapabilities(fingerprint, strings, rawTextSample, manifest);
+
+  const memory = options?.memory ?? new LearningMemory();
+  const corpus = `${strings.sampleStrings.join("\n")}\n${rawTextSample}`;
+  const customFindings = memory.evaluateCustomRules(corpus);
+  if (customFindings.length > 0) {
+    capabilities = [...capabilities, ...customFindings];
+  }
+  const filtered = memory.filterSuppressed(absPath, capabilities);
+  capabilities = filtered.kept;
+
   const { score, level } = computeRiskScore(capabilities, strings.secrets.length);
 
   const limitations: string[] = [
     "Static triage only: no code is executed and no dynamic behavioral tracing is performed.",
   ];
+  if (filtered.suppressedCount > 0) {
+    limitations.push(`${filtered.suppressedCount} finding(s) suppressed by learned false-positive rules.`);
+  }
   if (fingerprint.packedLikely) {
     limitations.push("High entropy detected; packed or encrypted payloads may conceal strings and imports.");
   }

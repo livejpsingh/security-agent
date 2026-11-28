@@ -1,0 +1,4 @@
+.git
+.sentinel-trace
+node_modules
+*.log

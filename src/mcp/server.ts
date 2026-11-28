@@ -2,7 +2,9 @@ import { createInterface } from "node:readline";
 import { computeBaselineDiff, formatReportMarkdown, runArtifactTriage } from "../agent/triageRunner.ts";
 import { formatWorkspaceMarkdown, scanDirectory } from "../analyzers/directoryScanner.ts";
 import { CaseStore } from "../memory/caseStore.ts";
+import { LearningMemory } from "../memory/learningMemory.ts";
 import { toSarifReport } from "../reporting/sarif.ts";
+import type { Severity } from "../types.ts";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -92,6 +94,54 @@ const TOOLS = [
       required: ["caseId"],
     },
   },
+  {
+    name: "remember_fact",
+    description: "Store a persistent operational or environment fact in SentinelTrace long-term memory.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fact: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+      },
+      required: ["fact"],
+    },
+  },
+  {
+    name: "recall_memory",
+    description: "Search persistent long-term memory facts.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string" } },
+    },
+  },
+  {
+    name: "add_custom_rule",
+    description: "Synthesize and register a custom regex detection rule for future triage runs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        title: { type: "string" },
+        severity: { type: "string", enum: ["low", "medium", "high", "critical"] },
+        pattern: { type: "string" },
+        rationale: { type: "string" },
+      },
+      required: ["id", "title", "severity", "pattern"],
+    },
+  },
+  {
+    name: "suppress_finding",
+    description: "Teach SentinelTrace to suppress a false-positive ruleId in future scans.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ruleId: { type: "string" },
+        reason: { type: "string" },
+        targetPattern: { type: "string" },
+      },
+      required: ["ruleId", "reason"],
+    },
+  },
 ];
 
 function sendResponse(id: string | number | null | undefined, result: unknown): void {
@@ -106,6 +156,7 @@ function sendError(id: string | number | null | undefined, code: number, message
 
 export function startMcpServer(workspaceRoot = process.cwd()): void {
   const store = new CaseStore(workspaceRoot);
+  const memory = new LearningMemory(workspaceRoot);
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
   rl.on("line", (line) => {
@@ -214,6 +265,46 @@ export function startMcpServer(workspaceRoot = process.cwd()): void {
           const rec = store.getCase(String(args.caseId));
           if (!rec) throw new Error(`Case '${String(args.caseId)}' not found.`);
           sendResponse(req.id, { content: [{ type: "text", text: JSON.stringify(rec, null, 2) }] });
+          return;
+        }
+
+        if (name === "remember_fact") {
+          const saved = memory.rememberFact(
+            String(args.fact),
+            Array.isArray(args.tags) ? args.tags.map(String) : [],
+            "mcp",
+          );
+          sendResponse(req.id, { content: [{ type: "text", text: JSON.stringify(saved, null, 2) }] });
+          return;
+        }
+
+        if (name === "recall_memory") {
+          const facts = memory.recallFacts(String(args.query ?? ""));
+          sendResponse(req.id, { content: [{ type: "text", text: JSON.stringify(facts, null, 2) }] });
+          return;
+        }
+
+        if (name === "add_custom_rule") {
+          const rule = memory.addCustomRule({
+            id: String(args.id),
+            title: String(args.title),
+            severity: String(args.severity) as Severity,
+            pattern: String(args.pattern),
+            rationale: String(args.rationale ?? "MCP-registered custom rule"),
+            createdBy: "mcp",
+          });
+          sendResponse(req.id, { content: [{ type: "text", text: JSON.stringify(rule, null, 2) }] });
+          return;
+        }
+
+        if (name === "suppress_finding") {
+          const sup = memory.suppressRule(
+            String(args.ruleId),
+            String(args.reason),
+            args.targetPattern ? String(args.targetPattern) : undefined,
+            "mcp",
+          );
+          sendResponse(req.id, { content: [{ type: "text", text: JSON.stringify(sup, null, 2) }] });
           return;
         }
 
